@@ -1465,6 +1465,10 @@ Lime.Alert = class {
 
 		qs(id, node => {
 
+			// Le bandeau qui part quitte son id tout de suite : un message posé pendant son départ
+			// (`showStaticError()`, `showStaticSuccess()`) s'écrirait sinon dedans, et partirait avec lui.
+			node.removeAttribute('id');
+
 			node.classList.add('util-block-remove');
 			setTimeout(() => node.remove(), 500);
 
